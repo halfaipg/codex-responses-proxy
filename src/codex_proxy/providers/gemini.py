@@ -31,7 +31,89 @@ class GeminiProvider(BaseProvider):
             except Exception:
                 pass
 
-        self._stream_request(data, handler)
+        if data.get("stream", True) is False:
+            self._handle_sync_request(data, handler)
+        else:
+            self._stream_request(data, handler)
+
+    def _handle_sync_request(self, data: Dict[str, Any], handler: Any) -> None:
+        """Handle non-streaming request: collect response and return as Responses API JSON."""
+        auth_ctx = self.auth.get_auth_context()
+        model = data.get("model", config.models[0] if config.models else "gemini-2.5-flash")
+
+        messages = data.get("messages") or []
+        contents, system_instruction = map_messages(messages, model)
+        if not contents:
+            contents = [{"role": "user", "parts": [{"text": "..."}]}]
+
+        gen_config = self._build_gen_config(data, model, system_instruction)
+
+        # Disable thinking for sync requests — produces cleaner JSON output
+        gen_config["thinkingConfig"] = {"thinkingBudget": 0, "includeThoughts": False}
+
+        if auth_ctx["type"] == "internal":
+            url = f"{config.gemini_api_internal}/v1internal:streamGenerateContent?alt=sse"
+            headers = {"Authorization": f"Bearer {auth_ctx['access_token']}"}
+            request_body = {
+                "model": model,
+                "project": auth_ctx["project_id"],
+                "request": {
+                    "contents": contents,
+                    "generationConfig": gen_config,
+                },
+            }
+            if system_instruction:
+                request_body["request"]["systemInstruction"] = system_instruction
+        else:
+            url = f"{config.gemini_api_public}/v1beta/models/{model}:streamGenerateContent?alt=sse&key={auth_ctx['api_key']}"
+            headers = {}
+            request_body = {
+                "contents": contents,
+                "generationConfig": gen_config,
+            }
+            if system_instruction:
+                request_body["systemInstruction"] = system_instruction
+
+        try:
+            resp = self.session.post(
+                url,
+                data=json_dumps(request_body),
+                headers=headers,
+                stream=True,
+                timeout=(config.request_timeout_connect, config.request_timeout_read),
+            )
+            if resp.status_code != 200:
+                error_body = resp.text
+                logger.error(f"Gemini sync error {resp.status_code}: {error_body}")
+                handler.send_error(resp.status_code, error_body)
+                return
+
+            final_text, usage = self._collect_sync_text(resp)
+
+            resp_obj = {
+                "id": f"gemini_{int(time.time() * 1000)}",
+                "object": "response",
+                "created": int(time.time()),
+                "model": model,
+                "status": "completed",
+                "usage": usage,
+                "output": [{
+                    "id": f"msg_{int(time.time() * 1000)}",
+                    "type": "message",
+                    "role": "assistant",
+                    "status": "completed",
+                    "content": [{"type": "text", "text": final_text}],
+                }],
+            }
+
+            handler.send_response(200)
+            handler.send_header("Content-Type", "application/json")
+            handler.end_headers()
+            handler.wfile.write(json_dumps(resp_obj))
+
+        except Exception as e:
+            logger.error(f"Gemini sync request failed: {e}")
+            handler.send_error(500, str(e))
 
     def handle_compact(self, data: Dict[str, Any], handler: Any) -> None:
         """Handle context compaction using configured compaction model."""
@@ -96,7 +178,7 @@ class GeminiProvider(BaseProvider):
             )
             resp.raise_for_status()
 
-            final_text = self._collect_sync_text(resp)
+            final_text, _usage = self._collect_sync_text(resp)
 
             # Aligned with OpenAI Responses API compaction spec
             result = {
@@ -112,26 +194,31 @@ class GeminiProvider(BaseProvider):
             logger.error(f"Compaction failed: {e}")
             handler.send_error(500, str(e))
 
-    def _collect_sync_text(self, resp: requests.Response) -> str:
-        """Helper to collect text from a streaming response synchronously."""
+    def _collect_sync_text(self, resp: requests.Response) -> tuple:
+        """Helper to collect text and usage from a streaming response synchronously.
+        Returns (text, usage_dict) where usage_dict has input_tokens/output_tokens."""
         final_text = ""
+        usage = {"input_tokens": 0, "output_tokens": 0}
         for line in resp.iter_lines():
             if line.startswith(b"data: "):
                 try:
                     d = json_loads(line[6:])
                     # Public and internal API return slightly different paths for candidates
-                    candidates = d.get("candidates") or d.get("response", {}).get(
-                        "candidates"
-                    )
-                    if not candidates:
-                        continue
-                    parts = candidates[0].get("content", {}).get("parts", [])
-                    for p in parts:
-                        if "text" in p:
-                            final_text += p["text"]
+                    raw = d.get("response", d) if "response" in d else d
+                    candidates = raw.get("candidates", [])
+                    if candidates:
+                        parts = candidates[0].get("content", {}).get("parts", [])
+                        for p in parts:
+                            if "text" in p:
+                                final_text += p["text"]
+                    # Extract usage metadata (present in final chunk)
+                    um = raw.get("usageMetadata")
+                    if um:
+                        usage["input_tokens"] = um.get("promptTokenCount", 0)
+                        usage["output_tokens"] = um.get("candidatesTokenCount", 0)
                 except Exception:
                     continue
-        return final_text
+        return final_text, usage
 
     def _get_compaction_model(self, req_data: Dict[str, Any]) -> str:
         """Get appropriate compaction model from request or config."""

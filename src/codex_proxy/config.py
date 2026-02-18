@@ -142,6 +142,21 @@ class Config:
     gemini_api_key: str = field(
         default_factory=lambda: os.environ.get("CODEX_PROXY_GEMINI_API_KEY", "")
     )
+    anthropic_api_key: str = field(
+        default_factory=lambda: os.environ.get("CODEX_PROXY_ANTHROPIC_API_KEY", "")
+    )
+    groq_api_key: str = field(
+        default_factory=lambda: os.environ.get("CODEX_PROXY_GROQ_API_KEY", "")
+    )
+    groq_url: str = field(
+        default_factory=lambda: _validate_url(
+            os.environ.get(
+                "CODEX_PROXY_GROQ_URL",
+                "https://api.groq.com/openai/v1/chat/completions",
+            ),
+            "Groq URL",
+        )
+    )
 
     # Logging
     log_level: str = field(
@@ -176,6 +191,18 @@ class Config:
                     if not os.environ.get("CODEX_PROXY_GEMINI_API_KEY"):
                         self.gemini_api_key = file_config.get(
                             "gemini_api_key", self.gemini_api_key
+                        )
+                    if not os.environ.get("CODEX_PROXY_ANTHROPIC_API_KEY"):
+                        self.anthropic_api_key = file_config.get(
+                            "anthropic_api_key", self.anthropic_api_key
+                        )
+                    if not os.environ.get("CODEX_PROXY_GROQ_API_KEY"):
+                        self.groq_api_key = file_config.get(
+                            "groq_api_key", self.groq_api_key
+                        )
+                    if not os.environ.get("CODEX_PROXY_GROQ_URL"):
+                        self.groq_url = file_config.get(
+                            "groq_url", self.groq_url
                         )
                     if not os.environ.get("CODEX_PROXY_PORT"):
                         self.port = file_config.get("port", self.port)

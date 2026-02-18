@@ -173,7 +173,8 @@ def stream_responses_loop(resp, wfile, model, created_ts, request_metadata=None)
         try:
             raw_json = line[6:]
             data = json_loads(raw_json)
-            resp_part = data.get("response", {})
+            # Internal API nests under "response", public API has candidates at top level
+            resp_part = data.get("response") or data
 
             # Usage
             usage = resp_part.get("usageMetadata")
@@ -437,7 +438,8 @@ def handle_responses_api_sync(resp, wfile, model, created_ts):
             continue
         try:
             data = json_loads(line[6:])
-            resp_part = data.get("response", {})
+            # Internal API nests under "response", public API has candidates at top level
+            resp_part = data.get("response") or data
             usage = resp_part.get("usageMetadata")
             if usage:
                 it, ot, rt = (

@@ -10,6 +10,9 @@ from .exceptions import ProxyError, ProviderError, ValidationError
 from .providers.base import BaseProvider
 from .providers.gemini import GeminiProvider
 from .providers.zai import ZAIProvider
+from .providers.anthropic import AnthropicProvider
+from .providers.groq import GroqProvider
+from .providers.vllm import VLLMProvider
 from .normalizer import RequestNormalizer
 from .utils import json_loads
 from .validator import RequestValidator
@@ -41,6 +44,9 @@ class ProviderRegistry:
 
         cls.register("gemini", GeminiProvider())
         cls.register("zai", ZAIProvider())
+        cls.register("claude", AnthropicProvider())
+        cls.register("groq", GroqProvider())
+        cls.register("gpt-oss", VLLMProvider())  # local vLLM oss-120b
 
         for prefix, provider_key in config.model_prefixes.items():
             if prefix in cls._providers:
@@ -49,6 +55,12 @@ class ProviderRegistry:
                 cls.register(prefix, GeminiProvider())
             elif provider_key == "zai":
                 cls.register(prefix, ZAIProvider())
+            elif provider_key == "anthropic":
+                cls.register(prefix, AnthropicProvider())
+            elif provider_key == "groq":
+                cls.register(prefix, GroqProvider())
+            elif provider_key == "vllm":
+                cls.register(prefix, VLLMProvider())
 
 
 # Initialize registry
@@ -128,14 +140,18 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
             "x-codex-personality": self.headers.get("x-codex-personality"),
         }
 
-        # Normalize request if it's a standard responses call
         is_compact = "/compact" in self.path
+
+        # Determine provider from model name before normalization
+        model = data.get("model", "")
+        provider = ProviderRegistry.get_provider(model)
+
+        # Normalize request (Responses API → Chat Completions format)
         if not is_compact:
             data = RequestNormalizer.normalize(data)
             data["_is_responses_api"] = True
 
         # For compaction requests, use configured compaction_model to determine provider
-        # This ensures compaction works regardless of what model the user has selected
         if is_compact:
             compaction_model = config.compaction_model
             if not compaction_model:
@@ -145,8 +161,6 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
             provider = ProviderRegistry.get_provider(compaction_model)
             provider.handle_compact(data, self)
         else:
-            model = data.get("model", "")
-            provider = ProviderRegistry.get_provider(model)
             provider.handle_request(data, self)
 
         self.close_connection = True

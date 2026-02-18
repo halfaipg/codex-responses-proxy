@@ -100,9 +100,9 @@ class RequestValidator:
                 raise ValidationError(f"Tool {i} missing required field 'type'")
 
             tool_type = tool["type"]
-            valid_types = ("function", "web_search", "retrieval")
-            if tool_type not in valid_types:
-                raise ValidationError(f"Tool {i} has invalid type: {tool_type}")
+            known_types = ("function", "web_search", "retrieval", "custom", "computer_use_preview")
+            if tool_type not in known_types:
+                logger.warning(f"Tool {i} has uncommon type: {tool_type} — allowing anyway")
 
     @staticmethod
     def _validate_compact_request(data: Dict[str, Any]) -> None:

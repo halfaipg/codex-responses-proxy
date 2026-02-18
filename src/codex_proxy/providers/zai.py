@@ -147,19 +147,7 @@ class ZAIProvider(BaseProvider):
                     "arguments": json_dumps(tc["function"]["arguments"]),
                     "call_id": tc.get("id"),
                 }
-                # Parity with Gemini shell mapping
-                if item["name"] in ("shell", "container.exec", "shell_command"):
-                    item["type"] = "local_shell_call"
-                    try:
-                        args = tc["function"]["arguments"]
-                        if isinstance(args, str):
-                            args = json_loads(args)
-                        item["action"] = {
-                            "type": "exec",
-                            "command": args.get("command", []),
-                        }
-                    except (ValueError, TypeError, KeyError):
-                        pass
+                # Keep as function_call — Codex SDK handles tool execution natively
                 output_items.append(item)
 
         # Map content if present
