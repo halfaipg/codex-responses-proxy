@@ -5,12 +5,9 @@ from dataclasses import dataclass, field
 from typing import List, Dict, Optional, Any
 from .exceptions import ConfigurationError
 
-# Official gemini-cli credentials
-# These are public-safe as per Google's own documentation for installed apps.
-GEMINI_CLI_CLIENT_ID = (
-    "REPLACE_WITH_YOUR_GEMINI_CLIENT_ID"
-)
-GEMINI_CLI_CLIENT_SECRET = "REPLACE_WITH_YOUR_GEMINI_CLIENT_SECRET"
+# Gemini CLI OAuth credentials — set via env vars or config file
+GEMINI_CLI_CLIENT_ID = os.environ.get("GEMINI_CLI_CLIENT_ID", "")
+GEMINI_CLI_CLIENT_SECRET = os.environ.get("GEMINI_CLI_CLIENT_SECRET", "")
 
 
 def _validate_port(port_str: str) -> int:
